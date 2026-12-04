@@ -58,6 +58,7 @@ class AssuranceTests(unittest.TestCase):
         report = self.complete()
         self.assertEqual(report["gate"], "passed")
         self.assertFalse(report["product_accepted"])
+        self.assertEqual((self.directory / "report.md").read_text().splitlines()[0], "# 本轮检查通过，未满足产品放行门禁")
         self.assertEqual(self.cli("gate", "--session-dir", str(self.directory)).returncode, 2)
 
     def test_unobserved_repeat_window_cannot_be_claimed(self):

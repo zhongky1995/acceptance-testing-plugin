@@ -3,7 +3,7 @@ from collections import Counter
 from pathlib import Path
 from qa_contracts import DIMENSIONS, validate
 from qa_runtime import case_status, current_snapshot, totals, verify_evidence, verify_observation, verify_command
-from qa_acceptance import LAYERS, LAYER_LABELS, assessment, readiness
+from qa_acceptance import LAYERS, LAYER_LABELS, RELEASE_AREAS, RELEASE_STATUSES, assessment, readiness
 from qa_policy import coverage as assurance_coverage
 from qa_store import QAError, SCHEMA_VERSION, digest, load, now, save
 
@@ -158,12 +158,31 @@ def cell(value):
 def render(report, path):
     acceptance = report["acceptance"]
     scope_label = {"product": "本轮产品验收", "focused": "限定范围检查", "legacy": "历史方案复核"}[acceptance["scope"]]
-    lines = ["# 验收测试报告", "", f"**本轮结论：{LABELS[report['gate']]}**", "",
+    if report["product_accepted"]:
+        headline = "本轮产品验收通过，满足本轮放行门禁"
+    elif acceptance["scope"] == "product" and report["gate"] == "passed":
+        headline = "本轮检查通过，未满足产品放行门禁"
+    else:
+        scope_name = {"product": "本轮产品验收", "focused": "本轮局部检查", "legacy": "历史方案复核"}[acceptance["scope"]]
+        headline = f"{scope_name}{LABELS[report['gate']]}，未作产品放行"
+    lines = [f"# {headline}", "",
              f"结论范围：{scope_label}；产品验收门禁：{'满足' if report['product_accepted'] else '未获得通过结论'}。", "",
              f"目标：{report['goal']}", f"场景：{report['scenario']}", f"项目：{report['project_root']}",
              f"生成时间（UTC）：{report['generated_at']}", f"方案标识：`{report['plan_hash']}`", "",
-             "结论只覆盖本轮约定范围。范围外能力不作为本轮失败，也不意味着已经通过。", "",
-             "## 三类验收结论", "", "| 板块 | 结论 |", "| --- | --- |"]
+             "结论只覆盖本轮约定范围。范围外能力不作为本轮失败，也不意味着已经通过。", ""]
+    if "release_review" in acceptance:
+        review = acceptance["release_review"]
+        lines += ["## 上线前核对与关键风险", ""]
+        for area, label in RELEASE_AREAS.items():
+            item = review.get(area)
+            if item:
+                lines.append(f"- {label}（{RELEASE_STATUSES[item['status']]}）：{cell(item['finding'])}；依据：{cell('；'.join(item['sources']))}。")
+            else:
+                lines.append(f"- {label}：缺少核对记录。")
+        for risk in review.get("risks", []):
+            lines.append(f"- 关键风险：{cell(risk['finding'])}；依据：{cell('；'.join(risk['sources']))}；用例：{cell(', '.join(risk['case_ids']) or '未关联')}。")
+        lines.append("")
+    lines += ["## 三类验收结论", "", "| 板块 | 结论 |", "| --- | --- |"]
     for layer, status in acceptance["results"].items():
         lines.append(f"| {LAYER_LABELS[layer]} | {LABELS[status]} |")
     lines += ["", "需求适配通过仅代表已定义标准及任务匹配检查；不自动证明真实业务效果。Agent 走查不等于真实用户研究。",
