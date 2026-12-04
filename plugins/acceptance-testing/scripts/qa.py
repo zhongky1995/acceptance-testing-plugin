@@ -62,7 +62,7 @@ def main(argv=None):
                                         "browser": "unknown", "computer_use": "unknown"},
                         "limits": {"execution_seconds": 600, "max_attempts_per_case": 2,
                                    "max_external_cost": 0, "max_external_calls": 0, "max_external_tokens": 0, "currency": "CNY"},
-                        "allow_install": False, "requirements": [], "cases": [], "feedback": [], "acceptance": template(args.scope), "assurance": assurance_template()}
+                        "allow_install": False, "requirements": [], "cases": [], "feedback": [], "acceptance": template(args.scope, args.scenario), "assurance": assurance_template()}
                 save(directory / "plan.json", plan)
             print(json.dumps({"inventory": str(directory / "inventory.json"), "snapshot": inventory["snapshot"],
                               "note": "发现完成；模板预算是起点，可调整。未运行项目、安装依赖或执行测试。"}, ensure_ascii=False))

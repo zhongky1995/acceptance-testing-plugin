@@ -292,6 +292,39 @@ class AcceptanceTests(unittest.TestCase):
         self.assertTrue(report["product_accepted"])
         self.assertEqual(set(report["acceptance"]["results"].values()), {"passed"})
         self.assertEqual(self.cli("gate", "--session-dir", str(self.directory)).returncode, 0)
+        markdown = (self.directory / "report.md").read_text()
+        self.assertEqual(markdown.splitlines()[0], "# 本轮产品验收通过，满足本轮放行门禁")
+        self.assertIn("经正式入口重新打开时草稿可能丢失", markdown)
+
+    def test_green_product_cases_cannot_replace_release_review(self):
+        self.plan["acceptance"].pop("release_review")
+        save(self.plan_path, self.plan)
+        ready = self.cli("readiness", "--plan", str(self.plan_path))
+        self.assertEqual(ready.returncode, 2, ready.stdout + ready.stderr)
+        self.assertTrue(all(label in ready.stdout for label in ("最新业务口径", "正式入口", "架构依赖", "关键风险")))
+        report = self.complete()
+        self.assertEqual(report["counts"], {"passed": 3})
+        self.assertEqual(report["gate"], "inconclusive")
+        self.assertFalse(report["product_accepted"])
+        self.assertEqual(self.cli("gate", "--session-dir", str(self.directory)).returncode, 2)
+
+    def test_unresolved_business_and_entry_block_product_release(self):
+        review = self.plan["acceptance"]["release_review"]
+        review["business"].update(status="conflict", finding="旧方案要求店长办理，但本轮仅授权查看")
+        review["entry"].update(status="unknown", finding="样本入口已测，正式入口未核实")
+        report = self.complete()
+        self.assertFalse(report["product_accepted"])
+        self.assertTrue(any("最新业务口径" in gap and "旧方案" in gap for gap in report["gaps"]))
+        self.assertTrue(any("正式入口" in gap and "待核实" in gap for gap in report["gaps"]))
+
+    def test_release_risks_must_map_to_required_in_scope_cases(self):
+        optional = copy.deepcopy(self.plan["cases"][0])
+        optional.update(id="OPTIONAL", required=False)
+        self.plan["cases"].append(optional)
+        self.plan["acceptance"]["release_review"]["risks"][0]["case_ids"] = ["C1", "OPTIONAL"]
+        report = self.complete()
+        self.assertFalse(report["product_accepted"])
+        self.assertTrue(any("关键风险" in gap and "必需用例" in gap for gap in report["gaps"]))
 
     def test_focused_pass_cannot_satisfy_product_release_gate(self):
         self.plan["acceptance"] = focused_policy()
@@ -303,8 +336,24 @@ class AcceptanceTests(unittest.TestCase):
         report = report_session(self.directory)
         self.assertEqual(report["gate"], "passed")
         self.assertFalse(report["product_accepted"])
+        self.assertNotIn("release_review", report["acceptance"])
+        self.assertEqual((self.directory / "report.md").read_text().splitlines()[0], "# 本轮局部检查通过，未作产品放行")
         self.assertEqual(self.cli("gate", "--session-dir", str(self.directory)).returncode, 2)
         self.assertEqual(self.cli("gate", "--session-dir", str(self.directory), "--scope", "focused").returncode, 0)
+
+    def test_target_delivery_reviews_even_focused_release_scope(self):
+        self.plan["scenario"] = "target-delivery"
+        self.plan["acceptance"] = focused_policy()
+        self.plan["acceptance"]["surfaces"] = ["gui"]
+        self.plan["cases"] = self.plan["cases"][:1]
+        self.plan["cases"][0].pop("assessment")
+        save(self.plan_path, self.plan)
+        run(self.plan_path, self.directory)
+        report = report_session(self.directory)
+        self.assertEqual(report["counts"], {"passed": 1})
+        self.assertEqual(report["gate"], "inconclusive")
+        self.assertTrue(any("正式入口" in gap for gap in report["gaps"]))
+        self.assertEqual(self.cli("gate", "--session-dir", str(self.directory), "--scope", "focused").returncode, 2)
 
     def test_api_only_product_can_explain_no_human_interface(self):
         policy = self.plan["acceptance"]
@@ -376,6 +425,7 @@ class AcceptanceTests(unittest.TestCase):
         self.assertEqual(plan["schema_version"], "1.2")
         self.assertEqual(plan["acceptance"]["scope"], "product")
         self.assertEqual(plan["acceptance"]["sources"], [])
+        self.assertEqual(plan["acceptance"]["release_review"], {"risks": []})
         self.assertEqual(plan["snapshot"]["ui_signals"], ["index.html"])
 
     def test_readiness_handles_plan_outside_project(self):

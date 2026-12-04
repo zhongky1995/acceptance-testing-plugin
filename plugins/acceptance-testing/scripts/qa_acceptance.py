@@ -6,6 +6,8 @@ LAYER_LABELS = {"implementation": "实现符合性", "need_fit": "需求适配",
 STATES = ("loading", "empty", "error", "interrupted", "permission")
 SURFACES = {"gui", "cli", "api", "background", "unknown"}
 METHODS = {"analysis", "ui_walkthrough", "human_observation"}
+RELEASE_AREAS = {"business": "最新业务口径", "entry": "正式入口", "architecture": "架构依赖"}
+RELEASE_STATUSES = {"verified": "已核对", "conflict": "存在冲突", "unknown": "待核实"}
 
 
 def need(ok, message):
@@ -26,10 +28,35 @@ def assessment(case):
     return case.get("assessment", {"layer": "implementation", "checkpoints": ["outcome"]})
 
 
-def template(scope="product"):
-    return {"scope": scope, "reason": "", "sources": [], "surfaces": ["unknown"],
-            "layers": {layer: {"status": "required"} for layer in LAYERS},
-            "journeys": [], "surface_exclusions": []}
+def needs_release_review(scope, scenario):
+    return scope == "product" or scenario == "target-delivery"
+
+
+def template(scope="product", scenario="local-iteration"):
+    policy = {"scope": scope, "reason": "", "sources": [], "surfaces": ["unknown"],
+              "layers": {layer: {"status": "required"} for layer in LAYERS},
+              "journeys": [], "surface_exclusions": []}
+    if needs_release_review(scope, scenario):
+        policy["release_review"] = {"risks": []}
+    return policy
+
+
+def validate_release_review(policy):
+    if "release_review" not in policy:
+        return
+    review = policy["release_review"]
+    need(isinstance(review, dict) and set(review) <= (RELEASE_AREAS.keys() | {"risks"}), "release_review 核对字段无效")
+    for area, label in RELEASE_AREAS.items():
+        if area in review:
+            item = review[area]
+            need(isinstance(item, dict) and item.get("status") in RELEASE_STATUSES and text(item.get("finding"))
+                 and sources(item.get("sources")), f"上线前核对/{label}：需要有效状态、实际发现和依据")
+    risks = review.get("risks", [])
+    need(isinstance(risks, list), "上线前核对/关键风险必须为列表")
+    for risk in risks:
+        need(isinstance(risk, dict) and text(risk.get("finding")) and sources(risk.get("sources"))
+             and isinstance(risk.get("case_ids"), list) and all(text(case_id) for case_id in risk["case_ids"]),
+             "上线前核对/关键风险需要具体影响、依据和用例编号列表")
 
 
 def validate_acceptance(plan):
@@ -38,6 +65,7 @@ def validate_acceptance(plan):
     policy = plan.get("acceptance")
     need(isinstance(policy, dict), "缺少 acceptance；请用新版 init 建立验收范围")
     need(policy.get("scope") in {"product", "focused"}, "acceptance.scope 必须为 product 或 focused")
+    validate_release_review(policy)
     need(text(policy.get("reason")) and sources(policy.get("sources")), "验收范围需要理由与来源")
     surfaces = policy.get("surfaces")
     need(isinstance(surfaces, list) and surfaces and all(s in SURFACES for s in surfaces), "需要声明产品入口类型")
@@ -171,9 +199,32 @@ def readiness(plan, snapshot=None):
     from qa_policy import coverage
     assurance = coverage(plan)
     gaps.extend(assurance["gaps"])
-    return {"assurance": assurance, "scope": policy["scope"], "reason": policy["reason"], "sources": policy["sources"],
-            "surfaces": policy["surfaces"], "layers": policy["layers"], "obligations": obligations,
-            "exceptions": exceptions, "gaps": gaps, "layer_gaps": layer_gaps}
+    result = {"assurance": assurance, "scope": policy["scope"], "reason": policy["reason"], "sources": policy["sources"],
+              "surfaces": policy["surfaces"], "layers": policy["layers"], "obligations": obligations,
+              "exceptions": exceptions, "gaps": gaps, "layer_gaps": layer_gaps}
+    if needs_release_review(policy["scope"], plan["scenario"]):
+        review = policy.get("release_review", {})
+        result["release_review"] = review
+        gaps.extend(release_review_gaps(plan, review))
+    return result
+
+
+def release_review_gaps(plan, review):
+    gaps = []
+    for area, label in RELEASE_AREAS.items():
+        item = review.get(area)
+        if not item:
+            gaps.append(f"上线前核对/{label}：缺少实际核对记录")
+        elif item["status"] != "verified":
+            gaps.append(f"上线前核对/{label}：{RELEASE_STATUSES[item['status']]}（{item['finding']}）")
+    risks = review.get("risks", [])
+    if not risks:
+        gaps.append("上线前核对：未从业务、正式入口或架构依赖选出关键风险")
+    required_ids = {case["id"] for case in plan["cases"] if case["required"] and case["in_scope"]}
+    for risk in risks:
+        if not risk["case_ids"] or not set(risk["case_ids"]) <= required_ids:
+            gaps.append(f"关键风险「{risk['finding']}」：未完整关联范围内的必需用例")
+    return gaps
 
 
 def baseline_blocker(plan, case, statuses):

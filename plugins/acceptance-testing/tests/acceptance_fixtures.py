@@ -11,6 +11,12 @@ def focused_policy():
 
 def product_policy():
     return {"scope": "product", "reason": "隔离协议测试中的完整任务", "sources": ["PRD.md"], "surfaces": ["gui"],
+            "release_review": {
+                "business": {"status": "verified", "finding": "作者保存草稿后可继续编辑", "sources": ["PRD.md:1"]},
+                "entry": {"status": "verified", "finding": "正式入口是 /editor", "sources": ["隔离运行约定"]},
+                "architecture": {"status": "verified", "finding": "重新打开读取同一份保存状态", "sources": ["隔离运行约定"]},
+                "risks": [{"finding": "经正式入口重新打开时草稿可能丢失", "sources": ["PRD.md:1"], "case_ids": ["C1"]}],
+            },
             "layers": {key: {"status": "required"} for key in ["implementation", "need_fit", "interaction"]},
             "journeys": [{"id": "J1", "title": "保存草稿", "role": "作者", "trigger": "需要稍后继续编辑", "entry": "/editor",
                           "outcome": "草稿可再次打开并继续编辑", "requirement_ids": ["R1"], "sources": ["PRD.md:1"],
