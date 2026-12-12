@@ -30,7 +30,7 @@ class AcceptanceTests(unittest.TestCase):
         self.directory = self.base / "run"
         self.plan_path = self.base / "plan.json"
         command = {"id": "C1", "title": "协议测试中的实现断言", "dimension": "functional", "requirement_ids": ["R1"],
-                   "required": True, "in_scope": True, "expected": "保存规则正确", "prerequisites": [],
+                   "required": True, "in_scope": True, "expected": "从正式入口重开后草稿内容与保存时相同", "prerequisites": [],
                    "assessment": {"layer": "implementation", "journey_id": "J1", "checkpoints": ["outcome"]},
                    "executor": {"kind": "command", "argv": ["{python}", "-c", "import json,sys;json.dump({'tests':[{'name':'save','status':'passed'}]},open(sys.argv[1],'w'))", "{evidence_dir}/result.json"],
                                 "adapter": "native", "result_path": "{evidence_dir}/result.json", "timeout_seconds": 2,
@@ -325,6 +325,55 @@ class AcceptanceTests(unittest.TestCase):
         report = self.complete()
         self.assertFalse(report["product_accepted"])
         self.assertTrue(any("关键风险" in gap and "必需用例" in gap for gap in report["gaps"]))
+
+    def test_unrelated_green_check_cannot_cover_release_risk(self):
+        risk = self.plan["acceptance"]["release_review"]["risks"][0]
+        risk.update(finding="依赖原型目录", expected="移走原型目录后正式入口仍可启动",
+                    failure_signal="启动时报缺少原型资源")
+        self.plan["cases"][0]["expected"] = "日期格式正确"
+        report = self.complete()
+        self.assertFalse(report["product_accepted"])
+        self.assertTrue(any("同一预期断言" in g for g in report["gaps"]))
+        self.assertIn("启动时报缺少原型资源", (self.directory / "report.md").read_text())
+
+    def test_release_bindings_need_real_points_and_confirmed_requirements(self):
+        risk = self.plan["acceptance"]["release_review"]["risks"][0]
+        risk.update(case_ids=["U1"], checkpoint="step:S1", expected="出现已保存状态",
+                    finding="保存无反馈", failure_signal="没有出现已保存状态")
+        self.assertFalse(readiness(self.plan)["gaps"])
+        for field, value in [("checkpoint", "step:missing"), ("expected", "按钮存在"),
+                             ("failure_signal", ""), ("requirement_id", "unconfirmed")]:
+            with self.subTest(field=field):
+                plan = copy.deepcopy(self.plan)
+                plan["acceptance"]["release_review"]["risks"][0][field] = value
+                self.assertTrue(readiness(plan)["gaps"])
+        del risk["failure_signal"]
+        self.assertTrue(readiness(validate(self.plan))["gaps"])
+
+    def test_only_explicit_local_focused_deferrals_inherit_scope(self):
+        self.plan["acceptance"] = focused_policy()
+        self.plan["cases"] = self.plan["cases"][:1]
+        self.plan["cases"][0].pop("assessment")
+        self.plan["acceptance"]["layers"]["need_fit"] = {"status": "deferred"}
+        self.plan["assurance"]["features"]["collections"] = {"status": "deferred"}
+        for scenario in ["target-delivery", "third-party"]:
+            with self.assertRaises(QAError):
+                validate(dict(copy.deepcopy(self.plan), scenario=scenario))
+        incomplete = copy.deepcopy(self.plan)
+        del incomplete["assurance"]["features"]["collections"]
+        with self.assertRaises(QAError):
+            validate(incomplete)
+        save(self.plan_path, self.plan)
+        run(self.plan_path, self.directory)
+        frozen = load(self.directory / "frozen-plan.json")
+        self.assertEqual(frozen["acceptance"]["layers"]["need_fit"]["reason"], self.plan["acceptance"]["reason"])
+        self.assertEqual(frozen["assurance"]["features"]["collections"]["sources"], self.plan["acceptance"]["sources"])
+        self.assertFalse(report_session(self.directory)["product_accepted"])
+        session = load(self.directory / "session.json")
+        session["plan"]["acceptance"]["layers"]["need_fit"] = {"status": "deferred"}
+        save(self.directory / "session.json", session)
+        with self.assertRaisesRegex(QAError, "冻结方案校验失败"):
+            report_session(self.directory)
 
     def test_focused_pass_cannot_satisfy_product_release_gate(self):
         self.plan["acceptance"] = focused_policy()

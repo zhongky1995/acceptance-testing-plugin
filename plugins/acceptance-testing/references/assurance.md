@@ -16,6 +16,8 @@ plan 增加 assurance。init 生成五项 unknown，需核实后填写：
 
 每项 `{status, reason, sources}`。status 为 required / not_applicable / unknown；focused 可用 deferred。reason 是具体适用依据，sources 是非空来源列表。缺一项结构校验失败；unknown 或适用变体无必需用例，readiness/report 列缺口。每个边界单独要求三类契约输入，不能拿另一模块的成功填空。
 
+本地局部复测的显式延期简写见 [程序验收协议](acceptance-protocol.md)。只有与本轮范围共用依据时才能省去重复理由和来源。
+
 这是小型基础矩阵，不要求笛卡尔积，也不自动增加冷安装、付费调用、压测。额外权限、安全、性能或交付风险继续按项目目标增加用例。便宜的技术检查可先跑；风险/样本方案未齐时不发放外部调用许可。
 
 ```json

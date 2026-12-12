@@ -34,9 +34,9 @@ def checkpoint_results(row, directory):
 
 
 def evaluate(session, directory):
-    plan = validate(session["plan"])
-    if digest(plan) != session.get("plan_hash"):
+    if digest(session["plan"]) != session.get("plan_hash"):
         raise QAError("冻结方案校验失败")
+    plan = validate(session["plan"])
     snapshot = current_snapshot(plan, directory)
     fresh = snapshot["complete"] and plan["snapshot"]["complete"] and snapshot["digest"] == plan["snapshot"]["digest"]
     rows, failures, gaps = [], [], []
@@ -181,6 +181,9 @@ def render(report, path):
                 lines.append(f"- {label}：缺少核对记录。")
         for risk in review.get("risks", []):
             lines.append(f"- 关键风险：{cell(risk['finding'])}；依据：{cell('；'.join(risk['sources']))}；用例：{cell(', '.join(risk['case_ids']) or '未关联')}。")
+            if risk.get("expected") and risk.get("failure_signal"):
+                lines.append(f"  - 要求 {cell(risk.get('requirement_id', '未关联'))}，检查点 {cell(risk.get('checkpoint', '单一断言'))}。"
+                             f"预期 {cell(risk['expected'])}。失败信号 {cell(risk['failure_signal'])}。")
         lines.append("")
     lines += ["## 三类验收结论", "", "| 板块 | 结论 |", "| --- | --- |"]
     for layer, status in acceptance["results"].items():
