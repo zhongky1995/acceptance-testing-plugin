@@ -59,9 +59,30 @@ def validate_release_review(policy):
              "上线前核对/关键风险需要具体影响、依据和用例编号列表")
 
 
+def expand_focused_deferrals(plan):
+    """Reuse a declared local scope only for explicit deferrals, before freezing."""
+    policy = plan.get("acceptance")
+    if (plan.get("schema_version") != "1.2" or plan.get("scenario") != "local-iteration"
+            or not isinstance(policy, dict) or policy.get("scope") != "focused"
+            or not text(policy.get("reason")) or not sources(policy.get("sources"))):
+        return
+    assurance = plan.get("assurance")
+    groups = [policy.get("layers")]
+    if isinstance(assurance, dict):
+        groups.append(assurance.get("features"))
+    if isinstance(policy.get("journeys"), list):
+        groups.extend(j.get("states") for j in policy["journeys"] if isinstance(j, dict))
+    for group in groups:
+        if isinstance(group, dict):
+            for rule in group.values():
+                if rule == {"status": "deferred"}:
+                    rule.update(reason=policy["reason"], sources=list(policy["sources"]))
+
+
 def validate_acceptance(plan):
     if plan["schema_version"] == "1.0":
         return  # History is readable; execution and product approval have separate guards.
+    expand_focused_deferrals(plan)
     policy = plan.get("acceptance")
     need(isinstance(policy, dict), "缺少 acceptance；请用新版 init 建立验收范围")
     need(policy.get("scope") in {"product", "focused"}, "acceptance.scope 必须为 product 或 focused")
@@ -220,11 +241,43 @@ def release_review_gaps(plan, review):
     risks = review.get("risks", [])
     if not risks:
         gaps.append("上线前核对：未从业务、正式入口或架构依赖选出关键风险")
-    required_ids = {case["id"] for case in plan["cases"] if case["required"] and case["in_scope"]}
+    required = {c["id"]: c for c in plan["cases"] if c["required"] and c["in_scope"]}
+    confirmed = {r["id"] for r in plan["requirements"] if r["required"] and r["status"] == "confirmed"}
     for risk in risks:
-        if not risk["case_ids"] or not set(risk["case_ids"]) <= required_ids:
-            gaps.append(f"关键风险「{risk['finding']}」：未完整关联范围内的必需用例")
+        label = f"关键风险「{risk['finding']}」"
+        if not risk["case_ids"] or not set(risk["case_ids"]) <= required.keys():
+            gaps.append(f"{label}：未完整关联范围内的必需用例")
+            continue
+        req, expected, failure = (risk.get(k) for k in ("requirement_id", "expected", "failure_signal"))
+        if not text(req) or req not in confirmed:
+            gaps.append(f"{label}：未关联已确认的必需要求")
+            continue
+        if not text(expected) or not text(failure) or expected.strip() == failure.strip():
+            gaps.append(f"{label}：需要区分预期结果和风险发生时可观察的失败信号")
+            continue
+        for cid in risk["case_ids"]:
+            case = required[cid]
+            if req not in case["requirement_ids"]:
+                gaps.append(f"{label}：{cid} 未验证要求 {req}")
+            if expected != risk_expectation(plan, case, risk.get("checkpoint")):
+                gaps.append(f"{label}：{cid} 未绑定同一预期断言，核对具体检查点及其预期结果")
     return gaps
+
+
+def risk_expectation(plan, case, point):
+    """Resolve a specific assertion. Step feedback overrides generic case text."""
+    item = assessment(case)
+    points = item["checkpoints"]
+    if point is None and len(points) == 1:
+        point = points[0]
+    if point not in points:
+        return None
+    journey = next((j for j in plan["acceptance"]["journeys"] if j["id"] == item.get("journey_id")), None)
+    if journey:
+        step = next((s for s in journey["steps"] if point == f"step:{s['id']}"), None)
+        if step:
+            return step["feedback"]
+    return case.get("point_expectations", {}).get(point, case["expected"] if len(points) == 1 else None)
 
 
 def baseline_blocker(plan, case, statuses):
