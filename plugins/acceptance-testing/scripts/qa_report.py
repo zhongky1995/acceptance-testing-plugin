@@ -5,7 +5,7 @@ from qa_contracts import DIMENSIONS, validate
 from qa_runtime import case_status, current_snapshot, totals, verify_evidence, verify_observation, verify_command
 from qa_acceptance import LAYERS, LAYER_LABELS, RELEASE_AREAS, RELEASE_STATUSES, assessment, readiness
 from qa_policy import coverage as assurance_coverage
-from qa_store import QAError, SCHEMA_VERSION, digest, load, now, save
+from qa_store import QAError, SCHEMA_VERSION, digest, load, now, redact, save
 
 LABELS = {"passed": "通过", "failed": "失败", "blocked": "受阻", "skipped": "跳过",
           "not_run": "未执行", "flaky": "不稳定", "out_of_scope": "范围外",
@@ -24,6 +24,19 @@ def checkpoint_results(row, directory):
         payload = None
         if status in {"passed", "failed"}:
             payload = load(Path(directory) / "evidence" / row["id"] / str(attempt["attempt"]) / "observation.json")
+            item = row["assessment"]
+            if "contrast" in item or "independent" in item:
+                summary = {"attempt": attempt["attempt"]}
+                if "independent" in item:
+                    run = payload["execution"]
+                    summary["execution"] = {"start": redact(run["start"]), "mode": run["mode"],
+                                            "available": [redact(value) for value in run["available"]]}
+                if "contrast" in item:
+                    decisions = {s["id"]: s["decision"] for s in payload["sample_evidence"]
+                                 if isinstance(s, dict) and isinstance(s.get("id"), str) and s["id"] in item["contrast"]}
+                    summary["missed"] = [k for k, v in item["contrast"].items() if v == "flag" and decisions[k] == "accept"]
+                    summary["overruled"] = [k for k, v in item["contrast"].items() if v == "accept" and decisions[k] == "flag"]
+                row.setdefault("business_observations", []).append(summary)
         for point in points:
             state = status
             if payload is not None:
@@ -226,6 +239,21 @@ def render(report, path):
         if not case["attempts"]:
             continue
         lines += ["", f"### {case['id']} · {case['title']}"]
+        item = case["assessment"]
+        if "independent" in item:
+            rule = item["independent"]
+            lines.append(f"- 独立执行结论限于起点「{cell(rule['start'])}」，条件为 {cell('、'.join(rule['requires']))}。"
+                         "回放、代办或缺少必要条件时无法确认。")
+        if "contrast" in item:
+            lines.append(f"- 仅核验冻结的 {len(item['contrast'])} 个对照样本是否按预期保留或指出问题。")
+        for observation in case.get("business_observations", []):
+            if "execution" in observation:
+                run = observation["execution"]
+                lines.append(f"- 第 {observation['attempt']} 次从「{cell(run['start'])}」实际执行，"
+                             f"可用条件为 {cell('、'.join(run['available']))}，未记录关键代办。")
+            if "missed" in observation:
+                lines.append(f"- 第 {observation['attempt']} 次漏放 {len(observation['missed'])} 项，"
+                             f"错误干预 {len(observation['overruled'])} 项。")
         for attempt in case["attempts"]:
             lines.append(f"- 第 {attempt['attempt']} 次：{LABELS.get(attempt['status'], attempt['status'])}；{cell(attempt.get('reason', attempt.get('note', '见证据')))}")
             for evidence in attempt.get("evidence", []):

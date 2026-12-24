@@ -4,11 +4,11 @@
 
 Evidence-based acceptance testing for AI-built products: risk-based planning, existing-environment reuse, technical and business checks, budget controls, and verifiable reports.
 
-本地开发版 **0.5.0** 增加[多阶段故障与续办验收](plugins/acceptance-testing/references/workflow-recovery.md)，沿用 schema 1.2。
+**0.6.0** 支持在业务验收中核对独立执行条件，用对照样本识别错误放行和错误干预。沿用 schema 1.2，普通局部检查无需增加字段。参见[发布与升级说明](docs/RELEASE-0.6.0.md)和[多阶段故障与续办验收](plugins/acceptance-testing/references/workflow-recovery.md)。
 
-已发布版本：**0.4.0**，增加通用项目 CI 接入模板与按风险执行器，启用仓库强制合并保护，使用 schema 1.2。安装示例与发行包均对应 v0.4.0；变更及升级注意事项见 [0.4.0 发布说明](docs/RELEASE-0.4.0.md)。本地执行工具依赖 **Python 3.10+ 标准库**，没有额外模型 API、数据库服务或第三方 Python 库。
+本地执行工具使用 **Python 3.10+ 标准库**，无需额外模型 API、数据库服务或第三方 Python 库。
 
-[下载 v0.4.0](https://github.com/zhongky1995/acceptance-testing-plugin/releases/tag/v0.4.0) · [自动验证](https://github.com/zhongky1995/acceptance-testing-plugin/actions/workflows/validate.yml) · [反馈问题](https://github.com/zhongky1995/acceptance-testing-plugin/issues)
+[下载 v0.6.0](https://github.com/zhongky1995/acceptance-testing-plugin/releases/tag/v0.6.0) · [自动验证](https://github.com/zhongky1995/acceptance-testing-plugin/actions/workflows/validate.yml) · [反馈问题](https://github.com/zhongky1995/acceptance-testing-plugin/issues)
 
 ## 使用
 
@@ -122,7 +122,7 @@ python3 PLUGIN/scripts/qa_ci.py init --project PROJECT
 在支持插件命令的 Codex 中安装固定发行版本：
 
 ```sh
-codex plugin marketplace add zhongky1995/acceptance-testing-plugin --ref v0.4.0
+codex plugin marketplace add zhongky1995/acceptance-testing-plugin --ref v0.6.0
 codex plugin add acceptance-testing@acceptance-testing-local
 ```
 
@@ -130,12 +130,12 @@ codex plugin add acceptance-testing@acceptance-testing-local
 
 命令以当前客户端帮助为准；终端里的旧版 Codex 可能没有插件命令，桌面应用随附版本可能不同。可先检查 `codex plugin --help`，再选择支持插件的客户端。
 
-也可下载发行页的 `acceptance-testing-marketplace-0.4.0.zip`，解压到自选位置，用解压目录添加本地来源，然后安装同名插件。克隆整个仓库后也可以这样安装：
+也可下载发行页的 `acceptance-testing-marketplace-0.6.0.zip`，解压到自选位置，用解压目录添加本地来源，然后安装同名插件。克隆整个仓库后也可以这样安装：
 
 ```sh
 git clone https://github.com/zhongky1995/acceptance-testing-plugin.git
 cd acceptance-testing-plugin
-git checkout v0.4.0
+git checkout v0.6.0
 codex plugin marketplace add .
 codex plugin add acceptance-testing@acceptance-testing-local
 ```
@@ -148,7 +148,7 @@ codex plugin add acceptance-testing@acceptance-testing-local
 
 从 0.3.x 升级保持 schema 1.2，不改变已有验收标准；项目 CI 模板按接入指南单独审阅与提交。
 
-从 0.1.x / 0.2.x 升级：先保留原验收档案，再将来源切换到 v0.4.0 并更新插件。新验收需建立 schema 1.2 轮次；旧 schema 1.0/1.1 仅可生成历史报告，其通过结果不能自动升级为新版整体验收通过。
+从 0.1.x / 0.2.x 升级：先保留原验收档案，再将来源切换到 v0.6.0 并更新插件。新验收需建立 schema 1.2 轮次；旧 schema 1.0/1.1 仅可生成历史报告，其通过结果不能自动升级为新版整体验收通过。
 
 ## 报告
 
