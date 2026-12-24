@@ -407,6 +407,14 @@ def check_case(plan_path, directory, case_id):
                 t.update(sample_ids=case.get("sample_ids", []), sample_evidence=[], usage={"requests": [], "reused_request_ids": []})
                 t["assertions"] = [{**b, "actual": "", "passed": False, "evidence_indices": [], "locator": "", "trace_ids": []}
                                    for b in bindings(session["plan"], case)]
+                item = assessment(case)
+                if "independent" in item:
+                    t["execution"] = {"mode": "", "start": "", "start_matches": None,
+                                      "available": [], "assistance": None, "evidence_indices": []}
+                if "contrast" in item:
+                    t["sample_evidence"] = [{"id": sid, "sha256": "", "locator": "", "evidence_indices": [],
+                                             **({"decision": ""} if sid in item["contrast"] else {})}
+                                            for sid in t["sample_ids"]]
         return result
 
 

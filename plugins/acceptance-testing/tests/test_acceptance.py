@@ -90,6 +90,92 @@ class AcceptanceTests(unittest.TestCase):
     def cli(self, *args):
         return subprocess.run([sys.executable, str(CLI), *args], text=True, capture_output=True)
 
+    def require_business_proof(self, kind, rule):
+        case = self.plan["cases"][1]
+        point = "goal_alignment" if kind == "contrast" else "workflow_fit"
+        case["assessment"][kind] = rule
+        case["point_expectations"] = {point: case["expected"]}
+        risk = self.plan["acceptance"]["release_review"]["risks"][0]
+        risk.update(proof=kind, case_ids=["N1"], checkpoint=point)
+
+    def test_critical_review_cannot_use_only_a_matching_technical_proxy(self):
+        risk = self.plan["acceptance"]["release_review"]["risks"][0]
+        risk.update(proof="contrast", finding="漏掉问题稿", expected="合法 JSON", failure_signal="无法解析")
+        self.plan["cases"][0]["expected"] = "合法 JSON"
+        self.assertTrue(any("contrast" in gap for gap in readiness(validate(self.plan))["gaps"]))
+
+    def test_wrong_intervention_and_wrong_release_cannot_pass(self):
+        from qa_acceptance import observation_issues
+        self.require_business_proof("contrast", {"A": "accept", "B": "flag"})
+        case = self.plan["cases"][1]
+        payload = self.payload("N1")
+        a, b = payload["sample_evidence"]
+        a["decision"] = b["decision"] = "flag"
+        self.assertIn("错误干预", str(observation_issues(self.plan, case, payload)))
+        a["decision"] = b["decision"] = "accept"
+        self.assertIn("错误放行", str(observation_issues(self.plan, case, payload)))
+        report = self.observe(payload)
+        self.assertEqual(report["cases"][1]["status"], "blocked")
+        self.assertFalse(report["product_accepted"])
+
+    def test_observed_bad_judgment_is_a_real_failure(self):
+        self.require_business_proof("contrast", {"A": "accept", "B": "flag"})
+        payload = self.payload("N1")
+        for entry in payload["sample_evidence"]:
+            entry["decision"] = "accept"
+        payload.update(status="failed")
+        payload["assertions"][0]["passed"] = False
+        report = self.observe(payload)
+        self.assertEqual(report["gate"], "failed")
+        self.assertEqual(report["cases"][1]["business_observations"][0]["missed"], ["B"])
+        self.assertIn("漏放 1 项", (self.directory / "report.md").read_text())
+
+    def test_valid_contrast_and_independent_observation_can_pass(self):
+        self.require_business_proof("contrast", {"A": "accept", "B": "flag"})
+        self.plan["cases"][1]["assessment"]["independent"] = {"start": "原文件", "requires": ["能读取"]}
+        result = self.prepare("N1")
+        template = result["observation_template"]
+        self.assertIsNone(template["execution"]["assistance"])
+        self.assertEqual([e["decision"] for e in template["sample_evidence"]], ["", ""])
+        payload = self.payload("N1", prepare=False)
+        payload["check_id"] = result["check_id"]
+        payload["execution"] = {"start": "原文件", "start_matches": True, "mode": "live",
+                                "available": ["能读取"], "assistance": [], "evidence_indices": [0]}
+        payload["sample_evidence"][0]["decision"] = "accept"
+        payload["sample_evidence"][1]["decision"] = "flag"
+        self.assertEqual(self.observe(payload)["cases"][1]["status"], "passed")
+        self.observe(self.payload("U1"))
+        run(self.plan_path, self.directory)
+        self.assertTrue(report_session(self.directory)["product_accepted"])
+        self.assertIn("原文件", (self.directory / "report.md").read_text())
+
+    def test_absent_condition_replay_and_hidden_assistance_limit_scope(self):
+        from qa_acceptance import observation_issues
+        self.require_business_proof("independent", {"start": "正常来料", "requires": ["可提问"]})
+        payload = self.payload("N1")
+        actual = {"start": "正常来料", "start_matches": True, "mode": "live",
+                  "available": ["可提问"], "assistance": [], "evidence_indices": [0]}
+        for override in [{"assistance": ["代选"]}, {"available": []}, {"start_matches": False},
+                         {"mode": "replay"}, {"evidence_indices": [True]}, {"assistance": None}]:
+            with self.subTest(override=override):
+                payload["execution"] = {**actual, **override}
+                self.assertTrue(observation_issues(self.plan, self.plan["cases"][1], payload))
+        self.assertEqual(self.observe(payload)["cases"][1]["status"], "blocked")
+
+    def test_contrast_needs_distinct_samples_and_results(self):
+        self.require_business_proof("contrast", {"A": "accept"})
+        with self.assertRaises(QAError):
+            validate(self.plan)
+        self.require_business_proof("contrast", {"A": "accept", "B": "flag"})
+        self.plan["assurance"]["samples"][0]["sha256"] = self.plan["assurance"]["samples"][1]["sha256"]
+        with self.assertRaises(QAError):
+            validate(self.plan)
+
+    def test_no_extra_fields_on_ordinary_business_or_interaction(self):
+        template = self.prepare("N1")["observation_template"]
+        self.assertNotIn("execution", template)
+        self.assertEqual(template["sample_evidence"], [])
+
     def test_backend_only_plan_never_passes_product_gate(self):
         self.plan["cases"] = self.plan["cases"][:1]
         save(self.plan_path, self.plan)

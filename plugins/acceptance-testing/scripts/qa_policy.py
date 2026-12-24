@@ -62,6 +62,13 @@ def validate_policy(plan):
         need(isinstance(expectations, dict) and set(expectations) <= set(assessment(c)["checkpoints"]) and all(text(v) for v in expectations.values()), "逐点预期必须对应已有检查点且非空")
         refs = c.get("sample_ids", [])
         need(isinstance(refs, list) and all(text(s) for s in refs) and len(refs) == len(set(refs)) and set(refs) <= ids, "用例样本引用无效")
+        if "contrast" in assessment(c):
+            decisions = assessment(c)["contrast"]
+            need(isinstance(decisions, dict) and set(decisions) <= set(refs)
+                 and all(text(v) for v in decisions.values()) and set(decisions.values()) == {"accept", "flag"},
+                 "对照需从本用例的冻结样本中指定应保留和应识别的样本")
+            hashes = {s["sha256"] for s in samples if s["id"] in decisions}
+            need(len(hashes) == len(decisions), "对照样本不能复用同一内容")
         if refs and c["executor"]["kind"] == "command":
             need(c["executor"]["adapter"] in {"native", "contract", "workflow"}, "样本用例需结构化逐项回执")
         if c["executor"].get("adapter") == "workflow":
@@ -172,7 +179,8 @@ def binding_issues(plan, case, payload):
         if len(found) != 1 or found[0].get("sha256") != samples[sid]["sha256"] or not text(found[0].get("locator")) or not found[0].get("evidence_indices") or any(type(i) is not int or not 0 <= i < len(payload.get("evidence_files", [])) for i in found[0].get("evidence_indices", [])):
             issues.append(f"样本 {sid} 缺少独立的内容及观察证据定位")
     assertions = payload.get("assertions", [])
-    trace = payload.get("execution", {}).get("trace", [])
+    execution = payload.get("execution")
+    trace = execution.get("trace", []) if isinstance(execution, dict) else []
     expected_bindings = bindings(plan, case)
     if len(assertions) != len(expected_bindings):
         issues.append("断言必须逐点对应，不能重复或夹带未冻结检查点")

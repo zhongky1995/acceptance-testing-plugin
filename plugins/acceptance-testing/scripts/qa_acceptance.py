@@ -41,6 +41,10 @@ def template(scope="product", scenario="local-iteration"):
     return policy
 
 
+# Only declared, consequential business claims need additional observations.
+PROOF_POINTS = {"independent": "workflow_fit", "contrast": "goal_alignment"}
+
+
 def validate_release_review(policy):
     if "release_review" not in policy:
         return
@@ -57,6 +61,8 @@ def validate_release_review(policy):
         need(isinstance(risk, dict) and text(risk.get("finding")) and sources(risk.get("sources"))
              and isinstance(risk.get("case_ids"), list) and all(text(case_id) for case_id in risk["case_ids"]),
              "上线前核对/关键风险需要具体影响、依据和用例编号列表")
+        if "proof" in risk:
+            need(text(risk["proof"]) and risk["proof"] in PROOF_POINTS, "未知的关键风险取证方式")
 
 
 def expand_focused_deferrals(plan):
@@ -147,6 +153,13 @@ def validate_acceptance(plan):
             need(layers[item["layer"]]["status"] == "required", "必需用例的所属板块不能同时声明未评估或不适用")
         points = item.get("checkpoints")
         need(isinstance(points, list) and points and all(text(p) for p in points) and len(points) == len(set(points)), "用例需要不重复的检查点")
+        for key in PROOF_POINTS.keys() & item.keys():
+            need(plan["schema_version"] == "1.2" and item["layer"] == "need_fit"
+                 and PROOF_POINTS[key] in points, f"{key} 需关联业务观察的 {PROOF_POINTS[key]}")
+        if "independent" in item:
+            rule = item["independent"]
+            need(isinstance(rule, dict) and text(rule.get("start")) and sources(rule.get("requires")),
+                 "独立能力必须明确正常起点和必要条件")
         journey_id = item.get("journey_id")
         if journey_id is not None:
             need(journey_id in by_id, "用例对应的任务不存在")
@@ -255,6 +268,10 @@ def release_review_gaps(plan, review):
         if not text(expected) or not text(failure) or expected.strip() == failure.strip():
             gaps.append(f"{label}：需要区分预期结果和风险发生时可观察的失败信号")
             continue
+        proof = risk.get("proof")
+        if proof and (risk.get("checkpoint") != PROOF_POINTS[proof]
+                      or not any(proof in assessment(required[cid]) for cid in risk["case_ids"])):
+            gaps.append(f"{label}：{proof} 缺少对应的必需业务观察或检查点")
         for cid in risk["case_ids"]:
             case = required[cid]
             if req not in case["requirement_ids"]:
@@ -292,6 +309,50 @@ def baseline_blocker(plan, case, statuses):
     return None
 
 
+def business_issues(item, payload, linked):
+    """Cross-check recorded conditions and sample outcomes, never infer quality from prose."""
+    issues = []
+    if "independent" in item:
+        run = payload.get("execution")
+        if not isinstance(run, dict) or not text(run.get("start")) or not linked(run.get("evidence_indices")):
+            issues.append("独立能力缺少实际起点和运行证据")
+        else:
+            if run.get("mode") != "live":
+                issues.append("未实际运行，回放只能证明所回放的环节")
+            if run.get("start_matches") is not True:
+                issues.append("未证实实际起点符合正常来料")
+            if run.get("assistance") != []:
+                issues.append("关键步骤有人代办或未交代人工贡献，不能证明独立完成")
+            available = run.get("available")
+            missing = set(item["independent"]["requires"]) - set(available if sources(available) else [])
+            if missing:
+                issues.append("未具备或未证实必要条件：" + "、".join(sorted(missing)))
+    if "contrast" in item:
+        point = next((a for a in payload.get("assertions", []) if a.get("checkpoint") == "goal_alignment"), {})
+        indices = point.get("evidence_indices")
+        seen = set()
+        for sid, expected in item["contrast"].items():
+            rows = [r for r in payload.get("sample_evidence", []) if isinstance(r, dict) and r.get("id") == sid]
+            if len(rows) != 1:
+                issues.append(f"{sid} 缺少唯一对照记录")
+                continue
+            row = rows[0]
+            evidence = row.get("evidence_indices")
+            if not linked(evidence) or not linked(indices) or not set(evidence).intersection(indices):
+                issues.append(f"{sid} 对照证据未关联业务断言")
+                continue
+            location = (tuple(sorted(set(evidence))), str(row.get("locator", "")).strip())
+            if location in seen:
+                issues.append(f"{sid} 对照结果未分别定位")
+            seen.add(location)
+            actual = row.get("decision")
+            if actual not in ("accept", "flag"):
+                issues.append(f"{sid} 缺少实际处置结果")
+            elif actual != expected and point.get("passed") is not False:
+                issues.append(f"{sid} " + ("错误放行" if expected == "flag" else "错误干预") + "，业务断言不能通过")
+    return issues
+
+
 def observation_issues(plan, case, payload):
     """Validate point-level observations, not the truth of their semantic judgment."""
     item = assessment(case)
@@ -311,6 +372,8 @@ def observation_issues(plan, case, payload):
     def linked(value):
         return (isinstance(value, list) and bool(value) and all(type(v) is int and 0 <= v < len(files) for v in value))
 
+    if item["layer"] == "need_fit" and plan["schema_version"] == "1.2":
+        issues.extend(business_issues(item, payload, linked))
     assertions = payload.get("assertions", [])
     for point in item["checkpoints"]:
         found = [a for a in assertions if a.get("checkpoint") == point]
